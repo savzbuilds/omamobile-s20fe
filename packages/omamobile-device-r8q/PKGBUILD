@@ -200,6 +200,11 @@ package() {
     [ -f "$ov" ] || continue
     install -Dm644 "$ov" "$pkgdir/usr/share/omamobile/device/r8q/overlays/$(basename "$ov")"
   done
+  # Device-specific omamobile-ai tuning for sm8250: pin inference to the
+  # Kryo 585 A77 cores 4-7 with tuned context/memory/slot settings. Model
+  # selection stays in later drop-ins (e.g. 30-minico.conf).
+  install -Dm644 "$startdir/etc/omamobile-ai.conf.d/10-sm8250.conf" \
+    "$pkgdir/etc/omamobile-ai.conf.d/10-sm8250.conf"
   install -Dm644 "$startdir/LICENSE" \
     "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   # Enable sshd and networkd. The USB serial console stays off by default.
