@@ -220,7 +220,22 @@ echo ok sources
 echo ok liveness
 echo ok battery
 echo ok preflight
-# Device-specific omamobile-ai tuning for sm8250.
+# Device-specific omamobile-ai tuning for sm8250: the drop-in must ship
+# the A77-core affinity/thread tuning and the tuned context/memory/slot
+# settings, and must not select a model or a listen address (later
+# drop-ins own those).
+ai=etc/omamobile-ai.conf.d/10-sm8250.conf
+test -f "$ai"
+grep -q 'SPDX-License-Identifier: MIT' "$ai"
+grep -qx 'CPU_AFFINITY=4-7' "$ai"
+grep -qx 'THREADS=4' "$ai"
+grep -qx 'CTX_SIZE=32768' "$ai"
+grep -qx 'LOAD_MODE=none' "$ai"
+grep -qx 'PARALLEL=2' "$ai"
+grep -qx 'KV_UNIFIED=1' "$ai"
+! grep -Eq '^(MODEL_PATH|MODEL_ID|LISTEN_HOST)=' "$ai" || exit 1
+grep -q 'etc/omamobile-ai.conf.d/10-sm8250.conf' PKGBUILD
+echo ok ai-dropin
 wp=etc/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf
 test -f "$wp"
 [ "$(grep -v '^#' "$wp" | paste -sd' ')" = "[connection] wifi.powersave=3" ]
