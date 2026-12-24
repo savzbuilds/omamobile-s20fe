@@ -2,9 +2,9 @@
 
 # Hexagon NPU — Samsung Galaxy S20 FE (`r8q`)
 
-**Status:** **No NPU inference yet (2026-12-24).** The CDSP Hexagon v66
-unsigned-PD path is unblocked at creation, but a custom unsigned skeleton
-does not yet run end to end. Minico-M2-1.7B-Q4_K_M is served on CPU.
+**Status:** **A custom unsigned CDSP v66 skeleton now executes on the phone
+(2026-12-24), but llama.cpp / Minico-M2 NPU inference is still not
+implemented.** No NPU inference speedup is claimed; CPU serves Minico-M2.
 **Last updated:** 2026-12-24
 
 Verified on the S20 FE, kernel
@@ -14,68 +14,82 @@ Verified on the S20 FE, kernel
 
 ## Status
 
-- The CDSP secure-boot rejection that previously parked the v66 path was a
-  missing FastRPC create attribute, not the unsigned skeleton itself. With
-  `attrs=0x8` an unsigned process domain (PD) starts (see below).
-- The remaining CDSP blocker is userspace: `hexagonrpc` does not yet
-  implement the reverse-tunnel `apps_mem` methods the unsigned shell needs.
-  No custom unsigned v66 skeleton has executed to completion, and no
-  NPU speedup is claimed.
-- The dedicated `npu@9910000` (HTA) is a separate path with no mainline
-  driver or firmware and no open `llama.cpp` backend. Nothing in this
-  document changes that.
+- The CDSP unsigned-PD path works end to end: `hexagonrpcd -u` creates
+  the shell PD with `FASTRPC_MODE_UNSIGNED_MODULE` (0x8), the
+  `apps_mem` unmap path is implemented, and a custom v66 calculator
+  skeleton runs on CDSP (below).
+- `llama.cpp` still has no usable v66 backend, and the dedicated
+  `npu@9910000` (HTA) has no mainline driver, firmware, or open
+  backend. Neither changes with the calculator probe.
 
 ## What is verified (2026-12-24)
 
-- `FASTRPC_IOCTL_INIT_CREATE` on `/dev/fastrpc-cdsp` with
-  `/usr/share/qcom/dsp/cdsp/fastrpc_shell_unsigned_3` and
-  `attrs=0x8` (`FASTRPC_MODE_UNSIGNED_MODULE`) returns `0`: the unsigned
-  PD starts. The same call with `attrs=0` fails. `hexagonrpc` 0.5.0's
-  `create_shell_pd()` hardcodes `attrs=0`.
-- Building `hexagonrpc` master (not the tagged 0.5.0) on the phone and
-  patching `create_shell_pd()` to set `attrs=0x8` for the unsigned shell
-  makes `INIT_CREATE` return `0` and the reverse-tunnel listener register
-  (`register_fastrpc_listener ret=0`).
-- The shell wraps a handle-open name: `hexagonrpc_open(fd, "calculator",
-  ...)` requests `libcalculator_skel.so`. Passing
-  `"libcalculator_skel.so"` instead produces a
-  `liblibcalculator_skel.so_skel.so` file error.
-- Opening `"calculator"` reached the reverse tunnel: the unsigned shell
-  called `apps_mem` `request_unmap64` (method 3, `sc=0x03010000`), which
-  `hexagonrpc` master does not implement (`apps_mem_procs[3]` is `NULL`).
-  `run_fastrpc_listener()` treats `AEE_EUNSUPPORTED` as fatal, exits, and
-  the client hangs in its FastRPC invoke.
-- The CDSP FastRPC channel can wedge after a leaked/killed PD; a clean
-  reboot recovers it. Avoid killing the daemon while a PD is active.
-- The v66 test skeleton `/usr/share/qcom/dsp/cdsp/libcalculator_skel.so`
-  (built earlier with Hexagon SDK 5.4.2, a 14 KiB Hexagon ELF) is already
-  on the phone.
+- `hexagonrpc` was updated in commit `81eb6eb2` to package
+  `hexagonrpc 0.5.0.20261122.3702396-1`: upstream master pinned at
+  `3702396` (2026-11-22), patch `0001` refreshed for master's
+  `rpcd_builder.c`, patch `0002` adds `hexagonrpcd -u`, which sets
+  `FASTRPC_MODE_UNSIGNED_MODULE` (0x8) on create, and patch `0003`
+  implements `apps_mem` `request_unmap64` (method 3) via
+  `FASTRPC_IOCTL_MUNMAP` and returns the full 64-bit `vadsp` from
+  `request_map64`.
+- The package is installed on the phone. `hexagonrpcd-sdsp` and
+  `iio-sensor-proxy` stayed active and the accelerometer worked
+  (~9.85 m/s² Z via `monitor-sensor --accel` and `ssccli`). After a
+  restart the SDSP daemon logged one `Unsupported handle:
+  4294967295`, systemd restarted it once, and it stayed active.
+- The CDSP unsigned-PD calculator ran on the DSP: both test sums
+  returned `ret=0` with the expected totals, and no
+  `fastrpc`/`cdsp`/`fault`/`smmu` lines appeared in `dmesg`. The
+  skeleton is the on-phone v66 `/usr/share/qcom/dsp/cdsp/libcalculator_skel.so`
+  (Hexagon SDK 5.4.2, 14 KiB).
+- The full URI is required. The short name `"calculator"` makes the
+  shell look for `calculator_skel_invoke` and fail (`Undefined
+  symbol "calculator_skel_invoke"`); the skeleton exports
+  `calculator_skel_handle_invoke` and embeds the full URI. Passing
+  `"libcalculator_skel.so"` as a name gives
+  `liblibcalculator_skel.so_skel.so`.
+
+## Reproducible probe
+
+Start the unsigned CDSP daemon (leaving it running with `-p` keeps
+the PD alive):
+
+```sh
+/usr/bin/hexagonrpcd -f /dev/fastrpc-cdsp -d cdsp -R /usr/share/qcom -u -c /usr/share/qcom/dsp/cdsp/fastrpc_shell_unsigned_3 -p /tmp/calc_hrpc_uri
+```
+
+The client then calls `hexagonrpc_open(fd,
+"file:///libcalculator_skel.so?calculator_skel_handle_invoke&_modver=1.0&_idlver=1.2.3",
+...)` and `hexagonrpc()` with method 2 (args: `HRPC_ARG_BLOB_SEQ`
+int32 in, `HRPC_ARG_OUT_BLOB` uint64 out). Expected output:
+
+```text
+[calc] opened handle=2015136
+[calc] calculator_sum(1..16) ret=0 sum=136 expected=136
+[calc] calculator_sum(10,20,30,40) ret=0 sum=100 expected=100
+```
+
+Do not kill `hexagonrpcd` while a PD is active: it can wedge the
+FastRPC channel (a clean reboot recovers it). A zombie client is
+expected while the daemon keeps the PD alive.
 
 ## Remaining work
 
-1. **FastRPC `apps_mem` (CDSP).** Implement/port `request_map64` /
-   `request_unmap64` and the unsigned-PD memory path from the open-source
-   Qualcomm FastRPC userspace (`src/apps_mem_imp.c`; `apps_mem.idl` lists
-   both methods) into `hexagonrpc` master, and keep the listener alive on
-   unimplemented reverse methods instead of exiting on
-   `AEE_EUNSUPPORTED`. Then run the `calculator_sum` client to prove a
-   custom unsigned v66 skeleton executes on CDSP. Commit no vendor
-   blobs; the FastRPC userspace is BSD-3-Clause.
-2. **SDK 5.4 and v66 integer kernels (llama.cpp).** Hexagon SDK 5.4 is
-   not installed on the laptop: only SDK 6.7
-   (`~/.local/share/villex-snapdragon-sdk/hexagon/6.7.0.0`, and the
-   `ghcr.io/snapdragon-toolchain/arm64-android:v0.8` image) is present,
-   and 6.7 rejects `-mv66` and offers only `computev68+`. Upstream
-   `llama.cpp` master (checked 2026-12-24,
-   `d5805a310531ead22814f7be4c148252bb0bcb4b`) builds `ggml-hexagon`
-   skeletons only for v73/v75/v79/v81/v85, and its HTP kernels use
-   float/QFloat/HMX intrinsics guarded at `__HVX_ARCH__ >= 68`. A prior
-   SDK 5.4.2 probe showed v66 HVX exposes only integer intrinsics, so the
-   v66 port needs a new integer-only kernel family (e.g.
-   `Q6_Vw_vrmpy*`), not a config flag.
-3. **HTA (`npu@9910000`).** No mainline driver, no firmware, and no open
-   `llama.cpp` backend. Separate from the CDSP work above; do not conflate
-   the two.
+1. **SDK 5.4 and v66 integer kernels (llama.cpp).** Hexagon SDK 5.4
+   is not on the laptop: only SDK 6.7
+   (`~/.local/share/villex-snapdragon-sdk/hexagon/6.7.0.0` and the
+   `ghcr.io/snapdragon-toolchain/arm64-android:v0.8` image) is
+   present, and it cannot target v66; SDK 5.4 is needed to compile
+   any new v66 skeleton. Upstream `llama.cpp` master (checked
+   2026-12-24, `d5805a310531ead22814f7be4c148252bb0bcb4b`) builds
+   `ggml-hexagon` skeletons only for v73–v85, and its kernels use
+   float/QFloat/HMX intrinsics guarded at `__HVX_ARCH__ >= 68`. A
+   prior SDK 5.4.2 probe showed v66 HVX exposes only integer
+   intrinsics, so the v66 port needs a new integer-only kernel
+   family (e.g. `Q6_Vw_vrmpy*`), not a config flag.
+2. **HTA (`npu@9910000`).** No mainline driver, no firmware, and no
+   open `llama.cpp` backend. Separate from the CDSP work above; do
+   not conflate the two.
 
 ## Current best (CPU)
 
@@ -99,10 +113,8 @@ working speedup.
 - `llama.cpp` upstream master, checked 2026-12-24:
   `d5805a310531ead22814f7be4c148252bb0bcb4b`
   ([commit](https://github.com/ggml-org/llama.cpp/commit/d5805a310531ead22814f7be4c148252bb0bcb4b))
-- `hexagonrpc` (linux-msm):
+- `hexagonrpc` (linux-msm), pinned to master `3702396`:
   [github.com/linux-msm/hexagonrpc](https://github.com/linux-msm/hexagonrpc)
-  — master, not the tagged 0.5.0
-- Qualcomm FastRPC userspace (BSD-3-Clause):
-  [github.com/qualcomm/fastrpc](https://github.com/qualcomm/fastrpc)
-- Packages: [`packages/omamobile-device-r8q`](../../packages/omamobile-device-r8q),
+- Packages: [`packages/hexagonrpc`](../../packages/hexagonrpc),
+  [`packages/omamobile-device-r8q`](../../packages/omamobile-device-r8q),
   [`packages/omamobile-ai`](../../packages/omamobile-ai)

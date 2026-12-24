@@ -1,0 +1,89 @@
+diff --git a/hexagonrpcd/apps_mem.c b/hexagonrpcd/apps_mem.c
+index 1477f0b..3b49e73 100644
+--- a/hexagonrpcd/apps_mem.c
++++ b/hexagonrpcd/apps_mem.c
+@@ -88,7 +88,39 @@ static uint32_t apps_mem_request_map64(void *data,
+ #endif
+ 
+ 	first_out->vapps = 0;
+-	first_out->vadsp = mmap.vaddrout & 0xFFFFFFFF;
++	first_out->vadsp = mmap.vaddrout;
++	return 0;
++}
++
++static uint32_t apps_mem_request_unmap64(void *data,
++					 const struct fastrpc_io_buffer *inbufs,
++					 struct fastrpc_io_buffer *outbufs)
++{
++	struct apps_mem_ctx *ctx = data;
++	const struct {
++		uint64_t vadsp;
++		int64_t len;
++	} *first_in = inbufs[0].p;
++	struct fastrpc_req_munmap munmap = {
++		.vaddrout = first_in->vadsp,
++		.size = first_in->len,
++	};
++	int ret;
++
++	(void)outbufs;
++
++	ret = ioctl(ctx->fd, FASTRPC_IOCTL_MUNMAP, &munmap);
++	if (ret) {
++		fprintf(stderr, "Memory unmap failed: %s\n",
++			hexagonrpc_strerror(ret));
++		return ret;
++	}
++
++#if HEXAGONRPC_VERBOSE
++	printf("munmap(%" PRIx64 ", %" PRId64 ")\n",
++	       first_in->vadsp, first_in->len);
++#endif
++
+ 	return 0;
+ }
+ 
+@@ -129,7 +161,7 @@ static const struct fastrpc_function_impl apps_mem_procs[] = {
+ 	{ .def = NULL, .impl = NULL, },
+ 	{ .def = NULL, .impl = NULL, },
+ 	{ .def = &apps_mem_request_map64_def, .impl = apps_mem_request_map64, },
+-	{ .def = NULL, .impl = NULL, },
++	{ .def = &apps_mem_request_unmap64_def, .impl = apps_mem_request_unmap64, },
+ 	{ .def = NULL, .impl = NULL, },
+ 	{ .def = NULL, .impl = NULL, },
+ };
+diff --git a/hexagonrpcd/interface/apps_mem.c b/hexagonrpcd/interface/apps_mem.c
+index 018043f..405ec42 100644
+--- a/hexagonrpcd/interface/apps_mem.c
++++ b/hexagonrpcd/interface/apps_mem.c
+@@ -33,6 +33,19 @@ static struct hrpc_arg_def_interp4 apps_mem_request_map64_args[] = {
+ 	{ HRPC_ARG_OUT_BLOB, sizeof(uint64_t) },
+ };
+ 
++static struct hrpc_arg_def_interp4 apps_mem_request_unmap64_args[] = {
++	{ HRPC_ARG_WORD, sizeof(uint64_t) },
++	{ HRPC_ARG_WORD, sizeof(uint64_t) },
++};
++
++const struct hrpc_method_def_interp4 apps_mem_request_unmap64_def = {
++	.msg_id = 3,
++	.n_args = HRPC_ARRAY_SIZE(apps_mem_request_unmap64_args),
++	.args = apps_mem_request_unmap64_args,
++	.n_inner_types = 0,
++	.inner_types = NULL,
++};
++
+ const struct hrpc_method_def_interp4 apps_mem_request_map64_def = {
+ 	.msg_id = 2,
+ 	.n_args = HRPC_ARRAY_SIZE(apps_mem_request_map64_args),
+diff --git a/hexagonrpcd/interface/apps_mem.h b/hexagonrpcd/interface/apps_mem.h
+index 6e7da96..b0cf668 100644
+--- a/hexagonrpcd/interface/apps_mem.h
++++ b/hexagonrpcd/interface/apps_mem.h
+@@ -25,5 +25,6 @@
+ #include <libhexagonrpc/hexagonrpc.h>
+ 
+ extern struct hrpc_method_def_interp4 apps_mem_request_map64_def;
++extern struct hrpc_method_def_interp4 apps_mem_request_unmap64_def;
+ 
+ #endif /* INTERFACE_APPS_MEM_H */

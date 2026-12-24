@@ -12,6 +12,9 @@ pass() { echo "ok: $*"; }
   source ./PKGBUILD
   [[ $pkgname == hexagonrpc ]] || exit 1
   [[ $pkgver == "$(tr -d ' \n' < version)" ]] || exit 2
+  [[ $pkgver == 0.5.0.20261122.3702396 ]] || exit 10
+  [[ $pkgrel == 1 ]] || exit 11
+  [[ $_commit == 3702396f3ef64a9e56af3aabc4d926f7007dd7ea ]] || exit 12
   [[ ${#source[@]} == "${#sha256sums[@]}" ]] || exit 3
   for i in "${!sha256sums[@]}"; do
     [[ ${sha256sums[$i]} =~ ^[0-9a-f]{64}$ ]] || exit 4
@@ -19,14 +22,53 @@ pass() { echo "ok: $*"; }
       [[ ${sha256sums[$i]} == "$(sha256sum "${source[$i]}" | cut -d' ' -f1)" ]] || exit 5
     fi
   done
-  [[ ${source[0]} == *"v$pkgver.tar.gz" ]] || exit 6
-) && pass "PKGBUILD pins tarball, version, and all checksums" \
+  [[ ${source[0]} == *"/archive/$_commit.tar.gz" ]] || exit 6
+  [[ ${source[0]} == *"hexagonrpc-$_commit.tar.gz"* ]] || exit 13
+  [[ ${sha256sums[0]} == 22a4e8ec34ca85553f62fffd041f08e41944bc93478a712f1d7f0c3c754317c2 ]] || exit 14
+) && pass "PKGBUILD pins master commit tarball, version, and all checksums" \
   || fail "PKGBUILD pin check failed (exit $?)"
+
+for patch in \
+    0001-rpcd-builder-map-sns_reg_version-and-ssc_hw_rev.patch \
+    0002-rpcd-create-unsigned-pd.patch \
+    0003-apps_mem-request_unmap64.patch; do
+  grep -q "$patch" PKGBUILD && [[ -s "$patch" ]] \
+    && pass "PKGBUILD includes $patch" \
+    || fail "PKGBUILD missing $patch"
+done
+
+grep -q 'patch -Np1 -F0 -i ../0001-rpcd-builder-map-sns_reg_version-and-ssc_hw_rev.patch' PKGBUILD \
+  && grep -q 'patch -Np1 -F0 -i ../0002-rpcd-create-unsigned-pd.patch' PKGBUILD \
+  && grep -q 'patch -Np1 -F0 -i ../0003-apps_mem-request_unmap64.patch' PKGBUILD \
+  && pass "prepare() applies all patches with -Np1 -F0" \
+  || fail "prepare() does not apply all patches with -Np1 -F0"
+
+grep -q 'cd "$pkgname-$_commit"' PKGBUILD \
+  && pass "prepare()/build() use the commit-named extraction directory" \
+  || fail "PKGBUILD does not cd into \$pkgname-\$_commit"
 
 grep -q 'sns_reg_version' 0001-rpcd-builder-map-sns_reg_version-and-ssc_hw_rev.patch \
   && grep -q 'ssc_hw_rev' 0001-rpcd-builder-map-sns_reg_version-and-ssc_hw_rev.patch \
-  && pass "patch exposes sns_reg_version and ssc_hw_rev in HexagonFS" \
-  || fail "patch missing sns_reg_version or ssc_hw_rev"
+  && pass "patch 0001 exposes sns_reg_version and ssc_hw_rev in HexagonFS" \
+  || fail "patch 0001 missing sns_reg_version or ssc_hw_rev"
+
+grep -q 'FASTRPC_MODE_UNSIGNED_MODULE' 0002-rpcd-create-unsigned-pd.patch \
+  && grep -q 'unsigned_module ? FASTRPC_MODE_UNSIGNED_MODULE : 0' 0002-rpcd-create-unsigned-pd.patch \
+  && grep -q '"c:d:f:p:R:shu"' 0002-rpcd-create-unsigned-pd.patch \
+  && grep -q "case 'u'" 0002-rpcd-create-unsigned-pd.patch \
+  && pass "patch 0002 creates an unsigned PD with -u" \
+  || fail "patch 0002 missing unsigned attr or -u handling"
+
+grep -q 'apps_mem_request_unmap64' 0003-apps_mem-request_unmap64.patch \
+  && grep -q 'FASTRPC_IOCTL_MUNMAP' 0003-apps_mem-request_unmap64.patch \
+  && grep -q 'struct fastrpc_req_munmap' 0003-apps_mem-request_unmap64.patch \
+  && grep -q '\.vaddrout' 0003-apps_mem-request_unmap64.patch \
+  && grep -q '\.msg_id = 3' 0003-apps_mem-request_unmap64.patch \
+  && grep -q 'first_out->vadsp = mmap.vaddrout;' 0003-apps_mem-request_unmap64.patch \
+  && grep -q '^-.*vadsp = mmap.vaddrout & 0xFFFFFFFF' 0003-apps_mem-request_unmap64.patch \
+  && grep -q 'apps_mem_request_unmap64_def, .impl = apps_mem_request_unmap64' 0003-apps_mem-request_unmap64.patch \
+  && pass "patch 0003 implements request_unmap64 with 64-bit vadsp" \
+  || fail "patch 0003 missing request_unmap64 or 64-bit vadsp fix"
 
 grep -q '^u fastrpc ' hexagonrpc.sysusers && pass "sysusers defines fastrpc user" \
   || fail "hexagonrpc.sysusers missing u fastrpc entry"

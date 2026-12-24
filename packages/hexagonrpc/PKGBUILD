@@ -4,32 +4,44 @@
 # DSPs (such as SM8250 SDSP/SLPI) over /dev/fastrpc-* so libssc and
 # iio-sensor-proxy can enumerate hardware sensors.
 # Maintainer: Santiago <villavicencioandrs@gmail.com>
+#
+# Pinned to upstream master (not the v0.5.0 tag): master carries
+# hexagonrpc_open()/remotectl and the reverse-tunnel listener
+# infrastructure. The package version carries the pin date and the short
+# commit, like omamobile-llama.
+_commit=3702396f3ef64a9e56af3aabc4d926f7007dd7ea
 
 pkgname=hexagonrpc
-pkgver=0.5.0
-pkgrel=2
+pkgver=$(cat "${startdir:-.}/version")
+pkgrel=1
 pkgdesc='FastRPC ioctl wrapper and reverse-tunnel daemon for Qualcomm Hexagon DSPs'
 arch=(aarch64)
 url='https://github.com/linux-msm/hexagonrpc'
 license=(GPL-3.0-or-later)
 depends=(glibc)
 makedepends=(meson ninja linux-api-headers)
-source=("$pkgname-$pkgver.tar.gz::https://github.com/linux-msm/hexagonrpc/archive/refs/tags/v$pkgver.tar.gz"
+source=("$pkgname-$_commit.tar.gz::https://github.com/linux-msm/hexagonrpc/archive/$_commit.tar.gz"
         hexagonrpc.sysusers
         60-hexagonrpc.rules
-        0001-rpcd-builder-map-sns_reg_version-and-ssc_hw_rev.patch)
-sha256sums=('2173985932ab68d8ac593f9954357123bdbbbe9ba5f1b17a098d9cbcec22c5d5'
+        0001-rpcd-builder-map-sns_reg_version-and-ssc_hw_rev.patch
+        0002-rpcd-create-unsigned-pd.patch
+        0003-apps_mem-request_unmap64.patch)
+sha256sums=('22a4e8ec34ca85553f62fffd041f08e41944bc93478a712f1d7f0c3c754317c2'
             'e0a6b4f3b70a29adcf16566b40006fe5c7c5d8314fdf8ff19abe9bd67e39511b'
             '1d4bda3814eb1e0134848d260c62eae181cf851755423ec01d409b69d3525263'
-            '786b1e67cd8d465a830a8687dbb447ed75c96fae958e376f4c1a3a75d97a75d5')
+            '6b415116f28fb0f33d472f9e5b4e4349f91ee7a1336c8cae09866fcee28ead6f'
+            '8ce4aa7973e121820dfc2c84f35972f73f055b28a772aaa1f612cd083256615f'
+            'ddbaaede99541ab77c189e0adc3f1cd51bb6d1e69ec032d9ad52e22813ca5d1e')
 
 prepare() {
-  cd "$pkgname-$pkgver"
+  cd "$pkgname-$_commit"
   patch -Np1 -F0 -i ../0001-rpcd-builder-map-sns_reg_version-and-ssc_hw_rev.patch
+  patch -Np1 -F0 -i ../0002-rpcd-create-unsigned-pd.patch
+  patch -Np1 -F0 -i ../0003-apps_mem-request_unmap64.patch
 }
 
 build() {
-  arch-meson "$pkgname-$pkgver" build
+  arch-meson "$pkgname-$_commit" build
   meson compile -C build
 }
 

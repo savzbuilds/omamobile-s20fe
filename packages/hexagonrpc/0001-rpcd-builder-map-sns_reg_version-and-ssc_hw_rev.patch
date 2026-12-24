@@ -1,5 +1,5 @@
 diff --git a/hexagonrpcd/rpcd_builder.c b/hexagonrpcd/rpcd_builder.c
-index d374958..38091d4 100644
+index 2488c68..5b3bf6a 100644
 --- a/hexagonrpcd/rpcd_builder.c
 +++ b/hexagonrpcd/rpcd_builder.c
 @@ -31,7 +31,9 @@
@@ -19,7 +19,7 @@ index d374958..38091d4 100644
 -	char *acdbdata, *dsp_libs, *sns_cfg, *sns_reg, *sns_reg_config, *socinfo;
 +	char *acdbdata, *dsp_libs, *sns_cfg, *sns_reg, *sns_reg_config, *sns_reg_ver, *socinfo, *ssc_hw_rev;
  	size_t n_prefix;
- 	struct hexagonfs_dirent *persist_dir, *vendor_dir;
+ 	struct hexagonfs_dirent *persist_dir, *vendor_dir, *sns_dir;
  
 @@ -121,7 +123,9 @@ struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp)
  	sns_cfg = malloc(n_prefix + strlen(SENSORS_CONFIG) + 1);
@@ -65,10 +65,10 @@ index d374958..38091d4 100644
  					)
  				)
  		      );
-@@ -189,7 +204,14 @@ struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp)
- 				)
+@@ -206,7 +221,14 @@ struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp)
  			),
  			persist_dir,
+ 			sns_dir,
 -			hfs_mkdir("sys", 1,
 +			hfs_mkdir("sys", 2,
 +				hfs_mkdir("class", 1,
