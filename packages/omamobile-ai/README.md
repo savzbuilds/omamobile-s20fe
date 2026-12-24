@@ -33,11 +33,15 @@ and keeps running.
 Base defaults live in `/etc/omamobile-ai.conf`; a device package drops
 overrides into `/etc/omamobile-ai.conf.d/`. Keys: `MODEL_PATH`, `MODEL_ID`,
 `LLAMA_BIN`, `LISTEN_HOST`, `LISTEN_PORT`, `LLAMA_PORT`, `CPU_AFFINITY`,
-`THREADS`, `CTX_SIZE`, `GPU_LAYERS`, `LOAD_MODE`, `PARALLEL`, `KV_UNIFIED`,
+`THREADS`, `CTX_SIZE`, `GPU_LAYERS`, `NPU`, `LOAD_MODE`, `PARALLEL`, `KV_UNIFIED`,
 `IDLE_TIMEOUT`, `API_TOKEN`.
 
 The defaults are hardware-neutral: `CPU_AFFINITY` is empty (the OS schedules),
 `THREADS=2`, `CTX_SIZE=8192`, `PARALLEL=1`. A device drop-in can pin inference
+
+`NPU=1` (set by the r8q device drop-in) runs `llama-server` under
+`hexagonrpcd -u` through `/usr/lib/omamobile-ai/omamobile-npu-wrapper` so
+large-batch prefill matmuls can use the CDSP; the default is `NPU=0`.
 to a specific cluster (e.g. `CPU_AFFINITY=4-6`, `THREADS=4`).
 
 ### API_TOKEN

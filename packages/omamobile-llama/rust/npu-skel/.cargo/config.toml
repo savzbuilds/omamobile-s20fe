@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MIT
+[build]
+target = "hexagon-unknown-none-elf"
+[target.hexagon-unknown-none-elf]
+rustflags = ["-C","target-cpu=hexagonv66","-C","target-feature=+hvx,+hvx-length128b,+hvxv66","-C","relocation-model=pic","-C","panic=abort","-C","force-frame-pointers=no","-C","opt-level=3"]

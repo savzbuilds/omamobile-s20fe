@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Runs under hexagonrpcd -p with HEXAGONRPC_FD set. Rebuilds the llama-server
+# argv that the supervisor passed as newline-separated OMAMOBILE_LLAMA_ARGS,
+# because hexagonrpcd -p can only start a program without arguments.
+set -ef
+if [ -n "${OMAMOBILE_NPU_PIDFILE:-}" ]; then
+  printf '%s\n' "$$" > "$OMAMOBILE_NPU_PIDFILE"
+fi
+if [ -n "${OMAMOBILE_LLAMA_ARGS:-}" ]; then
+  OLDIFS=$IFS
+  IFS='
+'
+  # shellcheck disable=SC2086
+  set -- $OMAMOBILE_LLAMA_ARGS
+  IFS=$OLDIFS
+fi
+exec "${OMAMOBILE_LLAMA_BIN:-/usr/bin/llama-server}" "$@"

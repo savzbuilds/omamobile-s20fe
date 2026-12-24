@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "omamobile_npu_skel"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["staticlib"]
+
+[profile.release]
+panic = "abort"

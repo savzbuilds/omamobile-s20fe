@@ -1,0 +1,78 @@
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -35,6 +35,15 @@
+ #include <limits.h>
+ #include <stdarg.h>
+ #include <signal.h>
++#if defined(OMAMOBILE_NPU)
++#include <stdatomic.h>
++extern int32_t omamobile_npu_try_mul_mat(
++    const void * wdata, const char * name, int32_t src_type,
++    int64_t n, int64_t k, size_t row_stride,
++    const float * src1, int64_t t, float * dst);
++static _Atomic int g_omamobile_npu_rc = -1;
++static _Atomic int g_omamobile_npu_busy = 0;
++#endif
+ #if defined(__gnu_linux__)
+ #include <syscall.h>
+ #endif
+@@ -1764,6 +1773,44 @@
+         return;
+     }
+ 
++#if defined(OMAMOBILE_NPU)
++    // Q4_K/Q6_K x F32 prefill matmuls run on the CDSP; this must come before
++    // the CPU extra-buffer (repacked weight) dispatch for MUL_MAT.
++    if (tensor->op == GGML_OP_MUL_MAT && !params->use_ref) {
++        const struct ggml_tensor * src0 = tensor->src[0];
++        const struct ggml_tensor * src1 = tensor->src[1];
++        if ((src0->type == GGML_TYPE_Q4_K || src0->type == GGML_TYPE_Q6_K)
++            && src1->type == GGML_TYPE_F32 && tensor->type == GGML_TYPE_F32
++            && src0->ne[2] == 1 && src0->ne[3] == 1
++            && src1->ne[2] == 1 && src1->ne[3] == 1
++            && tensor->ne[2] == 1 && tensor->ne[3] == 1
++            && src0->view_src == NULL
++            && src1->ne[0] == src0->ne[0] && src1->ne[1] >= 128
++            && tensor->ne[0] == src0->ne[1] && tensor->ne[1] == src1->ne[1]
++            && src0->ne[1] > 0 && src0->ne[0] > 0 && (src0->ne[0] % 256) == 0
++            && ggml_is_contiguous(src1) && ggml_is_contiguous(tensor)) {
++            if (params->ith == 0) {
++                atomic_store_explicit(&g_omamobile_npu_busy, 1, memory_order_release);
++                int rc = omamobile_npu_try_mul_mat(
++                    src0->data, src0->name, (int32_t) src0->type,
++                    src0->ne[1], src0->ne[0], src0->nb[1],
++                    (const float *) src1->data, src1->ne[1], (float *) tensor->data);
++                atomic_store_explicit(&g_omamobile_npu_rc, rc, memory_order_relaxed);
++                atomic_store_explicit(&g_omamobile_npu_busy, 0, memory_order_release);
++            } else {
++                struct timespec ts = { 0, 100000 };
++                while (atomic_load_explicit(&g_omamobile_npu_busy, memory_order_acquire)) {
++                    nanosleep(&ts, NULL);
++                }
++            }
++            ggml_barrier(params->threadpool);
++            if (atomic_load_explicit(&g_omamobile_npu_rc, memory_order_relaxed) == 0) {
++                return;
++            }
++        }
++    }
++#endif
++
+     // extra_buffer op?
+     if (ggml_cpu_extra_compute_forward(params, tensor)) {
+         return;
+--- a/ggml/src/ggml-cpu/CMakeLists.txt
++++ b/ggml/src/ggml-cpu/CMakeLists.txt
+@@ -723,6 +723,12 @@
+         set_target_properties(${GGML_CPU_NAME} PROPERTIES COMPILE_FLAGS "-msimd128")
+     endif()
+ 
++    if (OMAMOBILE_NPU_STATICLIB)
++        target_compile_definitions(${GGML_CPU_NAME} PRIVATE OMAMOBILE_NPU)
++        find_package(Threads REQUIRED)
++        target_link_libraries(${GGML_CPU_NAME} PUBLIC ${OMAMOBILE_NPU_STATICLIB} Threads::Threads ${CMAKE_DL_LIBS} m)
++    endif()
++
+   if (CMAKE_C_COMPILER_ID STREQUAL "IntelLLVM" OR CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
+       # The compiler automatically enables "-ffast-math" which can cause NaNs in tests due to "-fassociative-math"
+       target_compile_options(${GGML_CPU_NAME} PRIVATE "$<$<OR:$<COMPILE_LANG_AND_ID:C,IntelLLVM>,$<COMPILE_LANG_AND_ID:CXX,IntelLLVM>>:$<$<BOOL:${WIN32}>:/clang:>-fno-associative-math>")

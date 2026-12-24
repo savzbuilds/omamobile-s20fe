@@ -57,6 +57,7 @@ struct Config {
     listen_port: u16,
     llama_port: u16,
     llama_bin: String,
+    npu: bool,
     load_mode: Option<String>,
     parallel: Option<u32>,
     kv_unified: bool,
@@ -82,6 +83,7 @@ impl Default for Config {
             listen_port: 8080,
             llama_port: 18080,
             llama_bin: "llama-server".into(),
+            npu: false,
             load_mode: None,
             parallel: Some(1),
             kv_unified: false,
@@ -144,6 +146,7 @@ fn _apply_setting(key: &str, value: &str, config: &mut Config, path: &Path) {
         "MODEL_PATH" => config.model_path = value.into(),
         "MODEL_ID" => config.model_id = value.into(),
         "LLAMA_BIN" => config.llama_bin = value.into(),
+        "NPU" => _set_bool(value, path, key, &mut config.npu),
         "LISTEN_HOST" => config.listen_host = value.into(),
         "CPU_AFFINITY" => config.cpu_affinity = _parse_affinity(value),
         "THREADS" => _set_number(value, path, key, |n| config.threads = n),
@@ -561,28 +564,85 @@ async fn _ensure_llama(state: &AppState) -> Result<(), String> {
 }
 
 /// Build and spawn the llama-server process with the LFM3 agent flags.
+const NPU_WRAPPER: &str = "/usr/lib/omamobile-ai/omamobile-npu-wrapper";
+const HEXAGONRPCD: &str = "/usr/bin/hexagonrpcd";
+
+/// PID file written by the NPU wrapper; lives in the unit's RuntimeDirectory
+/// when systemd provides one, otherwise in /tmp for manual runs.
+fn _npu_pidfile() -> String {
+    if let Ok(dir) = std::env::var("RUNTIME_DIRECTORY") {
+        if !dir.is_empty() && Path::new(&dir).is_dir() {
+            return format!("{dir}/llama-server.pid");
+        }
+    }
+    "/tmp/omamobile-ai-llama-server.pid".into()
+}
+
 fn _spawn_llama(config: &Config) -> Result<tokio::process::Child, String> {
+    let args = _llama_args(config);
+    let npu = config.npu && Path::new(NPU_WRAPPER).is_file() && Path::new(HEXAGONRPCD).is_file();
+    if config.npu && !npu {
+        warn!("NPU=1 but {HEXAGONRPCD} or {NPU_WRAPPER} is missing; using CPU");
+    }
     info!(
-        "starting llama-server: {} (threads {}, cores {:?})",
-        config.model_path, config.threads, config.cpu_affinity
+        "starting llama-server: {} (threads {}, cores {:?}, npu {})",
+        config.model_path, config.threads, config.cpu_affinity, npu
     );
 
-    let mut cmd = tokio::process::Command::new(&config.llama_bin);
-    cmd.args(_llama_args(config))
-        .stdout(Stdio::null())
+    let mut cmd = if npu {
+        let _ = fs::remove_file(_npu_pidfile());
+        let mut cmd = tokio::process::Command::new(HEXAGONRPCD);
+        cmd.args([
+            "-f", "/dev/fastrpc-cdsp",
+            "-d", "cdsp",
+            "-R", "/usr/share/qcom",
+            "-u",
+            "-c", "/usr/share/qcom/dsp/cdsp/fastrpc_shell_unsigned_3",
+            "-p", NPU_WRAPPER,
+        ])
+        .env("OMAMOBILE_LLAMA_BIN", &config.llama_bin)
+        .env("OMAMOBILE_LLAMA_ARGS", args.join("\n"))
+        .env("OMAMOBILE_NPU_MODEL", &config.model_path)
+        .env("OMAMOBILE_NPU_PIDFILE", _npu_pidfile());
+        cmd
+    } else {
+        let _ = fs::remove_file(_npu_pidfile());
+        let mut cmd = tokio::process::Command::new(&config.llama_bin);
+        cmd.args(args);
+        cmd
+    };
+    cmd.stdout(Stdio::null())
         .stderr(Stdio::inherit())
         .kill_on_drop(true);
 
-    if let Some(cores) = config.cpu_affinity.clone() {
-        let cores = Arc::new(cores);
-        // SAFETY: sched_setaffinity only touches this child's own CPU mask.
+    if npu || config.cpu_affinity.is_some() {
+        let cores = config.cpu_affinity.clone().map(Arc::new);
+        // SAFETY: setpgid and sched_setaffinity only touch this child.
         unsafe {
-            cmd.pre_exec(move || _set_affinity(&cores));
+            cmd.pre_exec(move || {
+                if npu && libc::setpgid(0, 0) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if let Some(ref cores) = cores {
+                    _set_affinity(cores)?;
+                }
+                Ok(())
+            });
         }
     }
 
     cmd.spawn()
-        .map_err(|e| format!("cannot run {}: {e}", config.llama_bin))
+        .map_err(|e| format!("cannot run {}: {e}", if npu { HEXAGONRPCD } else { config.llama_bin.as_str() }))
+}
+
+async fn _kill_pid(pid: i32) {
+    if pid <= 1 { return; }
+    unsafe { libc::kill(pid, libc::SIGTERM); }
+    for _ in 0..40 {
+        if unsafe { libc::kill(pid, 0) } != 0 { return; }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    unsafe { libc::kill(pid, libc::SIGKILL); }
 }
 
 /// The argument list shared by every start, matching Liquid's LFM3 recipe.
@@ -669,8 +729,27 @@ async fn _wait_until_ready(port: u16) -> Result<(), String> {
 async fn _stop_llama(state: &AppState) {
     let mut guard = state.llama.lock().await;
     if let Some(mut child) = guard.take() {
-        let _ = child.start_kill();
-        let _ = child.wait().await;
+        let npu_active = state.config.npu
+            && Path::new(NPU_WRAPPER).is_file() && Path::new(HEXAGONRPCD).is_file();
+        if npu_active {
+            let pf = _npu_pidfile();
+            if let Ok(text) = fs::read_to_string(&pf) {
+                if let Ok(pid) = text.trim().parse::<i32>() {
+                    _kill_pid(pid).await;
+                }
+                let _ = fs::remove_file(&pf);
+            }
+            if let Some(pid) = child.id() {
+                unsafe { libc::kill(-(pid as i32), libc::SIGTERM); }
+            }
+            if tokio::time::timeout(Duration::from_secs(3), child.wait()).await.is_err() {
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+            }
+        } else {
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+        }
         info!("llama-server stopped, model unloaded");
     }
     drop(guard);

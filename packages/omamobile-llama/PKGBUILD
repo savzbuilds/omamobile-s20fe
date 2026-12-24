@@ -12,22 +12,33 @@
 # container on the laptop.
 pkgname=omamobile-llama
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=2
+pkgrel=3
 pkgdesc="Omamobile: llama.cpp CPU inference backend (llama-server, llama-cli, llama-bench)"
 arch=(aarch64)
 url="https://github.com/ggml-org/llama.cpp"
 license=(MIT)
 depends=(glibc gcc-libs)
-makedepends=(cmake)
+optdepends=('hexagonrpc: CDSP NPU backend (libhexagonrpc and hexagonrpcd)')
+makedepends=(cmake cargo)
 options=(!debug)
 
 # Pinned 2026-11-18; llama.cpp has no 1.0.0 release tag, so the package
 # version carries the date and the short commit.
 _commit=98d67c8d536dc584897c4adb2510509796517222
-source=("llama.cpp-$_commit.tar.gz::https://github.com/ggml-org/llama.cpp/archive/$_commit.tar.gz")
-sha256sums=('48bd7b4899cee30543b98de580d7404542481af35a49b0f201a168ef1dc56065')
+source=("llama.cpp-$_commit.tar.gz::https://github.com/ggml-org/llama.cpp/archive/$_commit.tar.gz"
+        0001-npu-hook.patch)
+sha256sums=('48bd7b4899cee30543b98de580d7404542481af35a49b0f201a168ef1dc56065'
+            '7ff8f522b36209d75b0c1f036c0ace6ab27703f259830405f82898637a29e71f')
+
+prepare() {
+  cd "llama.cpp-$_commit"
+  patch -Np1 -F0 -i ../0001-npu-hook.patch
+}
 
 build() {
+  cargo build --release --offline --locked \
+    --manifest-path "$startdir/rust/npu/Cargo.toml" \
+    --target-dir "$srcdir/target-npu"
   cmake -S "llama.cpp-$_commit" -B build \
     -DCMAKE_BUILD_TYPE=Release \
     -DBUILD_SHARED_LIBS=OFF \
@@ -41,7 +52,8 @@ build() {
     -DLLAMA_BUILD_SERVER=ON \
     -DLLAMA_USE_PREBUILT_UI=OFF \
     -DLLAMA_BUILD_UI=OFF \
-    -DLLAMA_OPENSSL=OFF
+    -DLLAMA_OPENSSL=OFF \
+    -DOMAMOBILE_NPU_STATICLIB="$srcdir/target-npu/release/libomamobile_npu.a"
   cmake --build build -j"$(nproc)" --target llama-server llama-cli llama-bench
 }
 
@@ -56,6 +68,13 @@ package() {
   install -Dm755 build/bin/llama-server "$pkgdir/usr/bin/llama-server"
   install -Dm755 build/bin/llama-cli    "$pkgdir/usr/bin/llama-cli"
   install -Dm755 build/bin/llama-bench  "$pkgdir/usr/bin/llama-bench"
+
+  # The v66 CDSP skeleton is built on the laptop with Hexagon SDK 6.7 by
+  # hexagon/build-skel.sh and staged here (not committed; see README).
+  if [[ -f $startdir/prebuilt/libomamobile_npu.so ]]; then
+    install -Dm755 "$startdir/prebuilt/libomamobile_npu.so" \
+      "$pkgdir/usr/share/qcom/dsp/cdsp/libomamobile_npu.so"
+  fi
 
   install -Dm644 "$startdir/README.md" \
     "$pkgdir/usr/share/doc/$pkgname/README.md"

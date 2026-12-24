@@ -7,7 +7,8 @@ set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-for f in PKGBUILD version README.md LICENSE test/all; do
+for f in PKGBUILD version README.md LICENSE test/all 0001-npu-hook.patch \
+         rust/npu/Cargo.toml rust/npu-skel/Cargo.toml hexagon/build-skel.sh; do
   [[ -f "$f" ]] || fail "missing: $f"
 done
 
@@ -24,6 +25,8 @@ grep -q 'BUILD_SHARED_LIBS=OFF' PKGBUILD || fail "build must be static"
 grep -q 'LLAMA_USE_PREBUILT_UI=OFF' PKGBUILD || fail "prebuilt UI download must stay off"
 grep -q 'LLAMA_BUILD_UI=OFF' PKGBUILD || fail "UI build must stay off"
 grep -q 'LLAMA_OPENSSL=OFF' PKGBUILD || fail "OpenSSL (remote model download) must stay off"
+grep -q 'OMAMOBILE_NPU_STATICLIB' PKGBUILD || fail "Rust NPU static library must be linked"
+bash -n hexagon/build-skel.sh || fail "build-skel.sh syntax"
 
 [[ -s version ]] || fail "version file is empty"
 

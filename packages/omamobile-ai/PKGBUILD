@@ -48,6 +48,9 @@ package() {
   install -Dm644 "$startdir/etc/omamobile-ai.conf" \
     "$pkgdir/etc/omamobile-ai.conf"
 
+  install -Dm755 "$startdir/omamobile-npu-wrapper" \
+    "$pkgdir/usr/lib/omamobile-ai/omamobile-npu-wrapper"
+
   install -Dm644 "$startdir/README.md" \
     "$pkgdir/usr/share/doc/$pkgname/README.md"
 

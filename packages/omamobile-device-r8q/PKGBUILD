@@ -7,10 +7,9 @@ pkgdesc="Omamobile support for Samsung Galaxy S20 FE (r8q): reboot-to, USB netwo
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(MIT)
-depends=(bash pd-mapper systemd zram-generator)
+depends=(bash pd-mapper systemd zram-generator hexagonrpc)
 makedepends=(gcc cargo)
-optdepends=('hexagonrpc: SLPI FastRPC reverse-tunnel daemon for sensors'
-            'iio-sensor-proxy: D-Bus sensor proxy via libssc'
+optdepends=('iio-sensor-proxy: D-Bus sensor proxy via libssc'
             'omamobile-ai: on-device AI with lazy llama-server management')
 backup=(etc/pacman.d/omamobile-mirrorlist etc/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf)
 install=omamobile-device-r8q.install
@@ -205,6 +204,8 @@ package() {
   # selection stays in later drop-ins (e.g. 30-minico.conf).
   install -Dm644 "$startdir/etc/omamobile-ai.conf.d/10-sm8250.conf" \
     "$pkgdir/etc/omamobile-ai.conf.d/10-sm8250.conf"
+  install -Dm644 "$startdir/10-r8q-omamobile-ai.conf" \
+    "$pkgdir/usr/lib/systemd/system/omamobile-ai.service.d/10-r8q.conf"
   install -Dm644 "$startdir/LICENSE" \
     "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   # Enable sshd and networkd. The USB serial console stays off by default.

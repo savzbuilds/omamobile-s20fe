@@ -25,7 +25,44 @@ resulting binaries require ARMv8.2-A cores with dot-product and FP16 support
 the build offline and prevent `llama-server` from pulling unpinned UI assets or
 downloading models over the network.
 
-## Why CPU only
+## Hexagon NPU (CDSP) matmul path
+
+`llama-server` can run large-batch Q4_K/Q6_K x F32 `MUL_MAT` ops on the
+SM8250 CDSP through a Rust static library (`rust/npu/`) and a Rust Hexagon
+v66 skeleton (`rust/npu-skel/`). The host static library is linked into
+`ggml-cpu` via `0001-npu-hook.patch`; it quantizes activations, repacks GGUF
+rows into a 32-row tiled fixed-point layout, streams row chunks through
+dma-bufs, and invokes the skeleton over the FastRPC fd passed by
+`hexagonrpcd -u`. Batches with fewer than 128 tokens (including decode) and
+any tensor the NPU rejects fall back to the CPU path.
+
+The skeleton is built on the laptop with the Snapdragon SDK (it is not
+committed; `prebuilt/` is gitignored):
+
+```sh
+packages/omamobile-llama/hexagon/build-skel.sh \
+  packages/omamobile-llama/prebuilt/libomamobile_npu.so
+```
+
+`omamobile-device-r8q` sets `NPU=1`, which makes `omamobile-ai` spawn
+`llama-server` under `hexagonrpcd -u` with the wrapper. For a manual run:
+
+```sh
+OMAMOBILE_LLAMA_BIN=/usr/bin/llama-bench \
+OMAMOBILE_LLAMA_ARGS="$(printf '%s\n' -m /usr/share/omamobile-ai/models/Minico-M2-1.7B-Q4_K_M.gguf -p 512 -n 128 -t 4)" \
+  hexagonrpcd -f /dev/fastrpc-cdsp -d cdsp -R /usr/share/qcom -u \
+  -c /usr/share/qcom/dsp/cdsp/fastrpc_shell_unsigned_3 -p /usr/lib/omamobile-ai/omamobile-npu-wrapper
+```
+
+On Minico-M2-1.7B-Q4_K_M with `taskset -c 4-7`, the NPU path measures
+about 78 pp512 t/s versus ~54 pp512 t/s on the CPU alone (llama-bench,
+performance profile). Shorter prompts stay on the CPU because repacking
+weights dominates small batches.
+
+Set `OMAMOBILE_NPU_LOG=1` to print per-matmul weight-pack, activation
+quantization, NPU invoke, and output-copy times on stderr.
+
+## Why CPU only (GPU)
 
 The Adreno 650 renders fine (Turnip, 587 MHz), but the Vulkan **compute** path
 wedges the GPU: `device lost`, `hangcheck detected gpu lockup`, and
