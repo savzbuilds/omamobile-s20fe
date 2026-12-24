@@ -1,0 +1,76 @@
+diff --git a/hexagonrpcd/hexagonrpcd.1 b/hexagonrpcd/hexagonrpcd.1
+index 05add18..5349a3f 100644
+--- a/hexagonrpcd/hexagonrpcd.1
++++ b/hexagonrpcd/hexagonrpcd.1
+@@ -28,6 +28,9 @@ Root directory of served files (default: /usr/share/qcom/)
+ \fB\-s\fP
+ Attach to sensorspd
+ .TP
++\fB\-u\fP
++Create the PD as unsigned (FASTRPC_MODE_UNSIGNED_MODULE)
++.TP
+ \fB\-h\fP
+ Print help and exit
+ .PP
+diff --git a/hexagonrpcd/rpcd.c b/hexagonrpcd/rpcd.c
+index 600237b..e6876f5 100644
+--- a/hexagonrpcd/rpcd.c
++++ b/hexagonrpcd/rpcd.c
+@@ -78,10 +78,11 @@ static void print_usage(const char *argv0)
+ 	       "\t-p PROGRAM\tRun client program with shared file descriptor\n"
+ 	       "\t-R DIR\t\tRoot directory of served files (default: /usr/share/qcom/)\n"
+ 	       "\t-s\t\tAttach to sensorspd\n"
++	       "\t-u\t\tCreate the PD as unsigned (FASTRPC_MODE_UNSIGNED_MODULE)\n"
+ 	       "\t-h\t\tPrint help and exit\n");
+ }
+ 
+-static int create_shell_pd(int fd, const char *create_shell)
++static int create_shell_pd(int fd, const char *create_shell, bool unsigned_module)
+ {
+ 	char *buf;
+ 	int shellfd, ret;
+@@ -89,7 +90,7 @@ static int create_shell_pd(int fd, const char *create_shell)
+ 	struct fastrpc_alloc_dma_buf dmabuf;
+ 	long page_size;
+ 	struct fastrpc_init_create init = {
+-		.attrs = 0,
++		.attrs = unsigned_module ? FASTRPC_MODE_UNSIGNED_MODULE : 0,
+ 		.siglen = 0,
+ 	};
+ 
+@@ -356,6 +357,7 @@ int main(int argc, char* argv[])
+ 	size_t n_progs = 0;
+ 	int fd, ret, opt;
+ 	bool attach_sns = false;
++	bool unsigned_pd = false;
+ 
+ 	progs = malloc(sizeof(const char *) * argc);
+ 	if (progs == NULL) {
+@@ -373,7 +375,7 @@ int main(int argc, char* argv[])
+ 	if (guessed_device_dir != NULL)
+ 		device_dir = guessed_device_dir;
+ 
+-	while ((opt = getopt(argc, argv, "c:d:f:p:R:sh")) != -1) {
++	while ((opt = getopt(argc, argv, "c:d:f:p:R:shu")) != -1) {
+ 		switch (opt) {
+ 			case 'c':
+ 				create_shell = optarg;
+@@ -394,6 +396,9 @@ int main(int argc, char* argv[])
+ 			case 's':
+ 				attach_sns = true;
+ 				break;
++			case 'u':
++				unsigned_pd = true;
++				break;
+ 			case 'h':
+ 				print_usage(argv[0]);
+ 				goto free_pids;
+@@ -420,7 +425,7 @@ int main(int argc, char* argv[])
+ 	if (attach_sns)
+ 		ret = ioctl(fd, FASTRPC_IOCTL_INIT_ATTACH_SNS, NULL);
+ 	else if (create_shell != NULL)
+-		ret = create_shell_pd(fd, create_shell);
++		ret = create_shell_pd(fd, create_shell, unsigned_pd);
+ 	else
+ 		ret = ioctl(fd, FASTRPC_IOCTL_INIT_ATTACH, NULL);
+ 	if (ret) {
